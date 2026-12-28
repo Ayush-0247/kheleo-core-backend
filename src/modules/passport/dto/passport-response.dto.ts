@@ -51,6 +51,9 @@ export class AthletePassportDto {
   @ApiProperty({ example: '123e4567-e89b-12d3-a456-426614174001' })
   readonly athleteProfileId!: string;
 
+  @ApiProperty({ example: 'Riya Sharma', type: String, nullable: true })
+  readonly name!: string | null;
+
   @ApiProperty({ example: '2005-04-12', type: String, format: 'date', nullable: true })
   readonly dateOfBirth!: Date | null;
 

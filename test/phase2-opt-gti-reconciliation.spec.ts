@@ -12,7 +12,7 @@ import { ATHLETE_ID, createSecurityFixture } from './helpers/security-gti.fixtur
 import { resolveProfileComponentScores } from '../src/modules/gti/gti-score-reconciliation';
 
 describe('Phase 2 Task 2: GTI Data-Model Baseline & Main Formula Verification', () => {
-  it('initializes 30.0 GTI and 50.0 component defaults at registration matching main baseline', async () => {
+  it('leaves scores to the zero database defaults at registration', async () => {
     const f = createAuthFixture();
     let capturedCreateData: Record<string, unknown> | undefined;
     const prismaMock = f.auth['prisma'] as unknown as {
@@ -39,17 +39,13 @@ describe('Phase 2 Task 2: GTI Data-Model Baseline & Main Formula Verification', 
       },
     });
     assert.ok(result.user.id);
-    assert.strictEqual(capturedCreateData?.currentGti, 30);
-    assert.strictEqual(capturedCreateData?.wearableScore, 50);
-    assert.strictEqual(capturedCreateData?.matchPerfScore, 50);
-    assert.strictEqual(Number(f.state.profile?.currentGti), 30);
-    assert.strictEqual(Number(f.state.profile?.wearableScore), 50);
-    assert.strictEqual(Number(f.state.profile?.matchPerfScore), 50);
+    for (const column of ['gti', 'currentGti', 'wearableScore', 'matchPerfScore'])
+      assert.equal(column in capturedCreateData!, false, column);
     const passport = await f.passports.getPassportByUserId(result.user.id);
-    assert.strictEqual(passport.currentGti, 30);
+    assert.strictEqual(passport.currentGti, 0);
     assert.strictEqual(passport.biomechanicalScore, 0);
-    assert.strictEqual(passport.wearableScore, 50);
-    assert.strictEqual(passport.matchPerfScore, 50);
+    assert.strictEqual(passport.wearableScore, 0);
+    assert.strictEqual(passport.matchPerfScore, 0);
   });
 
   it('normalizes partial telemetry weights without activating unplayed matches', async () => {
@@ -126,7 +122,7 @@ describe('Phase 2 Task 2: GTI Data-Model Baseline & Main Formula Verification', 
       await db.close();
     });
 
-    it('verifies baseline schema defaults are 30.00 / 50.00 / 50.00 as on main', async () => {
+    it('defaults every unmeasured score to zero', async () => {
       const freshUser = randomUUID();
       await db.query('INSERT INTO users(id, updated_at) VALUES($1, now())', [freshUser]);
       await db.query(
@@ -143,9 +139,9 @@ describe('Phase 2 Task 2: GTI Data-Model Baseline & Main Formula Verification', 
           [freshUser],
         )
       ).rows[0]!;
-      assert.equal(Number(freshRow.current_gti), 30);
-      assert.equal(Number(freshRow.wearable_score), 50);
-      assert.equal(Number(freshRow.match_perf_score), 50);
+      assert.equal(Number(freshRow.current_gti), 0);
+      assert.equal(Number(freshRow.wearable_score), 0);
+      assert.equal(Number(freshRow.match_perf_score), 0);
     });
   });
 });

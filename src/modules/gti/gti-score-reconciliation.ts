@@ -137,7 +137,7 @@ export function evaluateGtiBreakdown(input: {
     matchesCount,
     totalPassportMatches,
     legacyMatchActivityCheck = false,
-    onboardingGti = 30,
+    onboardingGti = 0,
     watchQualified = false,
   } = input;
 
@@ -215,7 +215,8 @@ export function evaluateGtiBreakdown(input: {
     w3,
     biomechanicalScore,
     wearableScore,
-    matchPerformanceScore,
+    // A legacy placeholder of 50 without any match behind it is not a measurement.
+    matchPerformanceScore: isUnmeasuredOnboarding ? 0 : matchPerformanceScore,
     hasDrillData,
     hasWearableData,
     hasVerifiedMatches,

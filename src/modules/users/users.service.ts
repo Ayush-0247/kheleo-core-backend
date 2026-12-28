@@ -7,7 +7,11 @@ import { runSerializableTransaction } from '../../common/database/serializable-t
 import { LeaderboardsService } from '../leaderboards/leaderboards.service';
 import { WsAuthGuard } from '../../infrastructure/realtime/ws-auth.guard';
 import { RedisService } from '../../infrastructure/cache/redis.service';
-import { invalidateAuthAndPassport } from '../../infrastructure/cache/cache-helper';
+import {
+  bumpVersion,
+  CACHE_KEYS,
+  invalidateAuthAndPassport,
+} from '../../infrastructure/cache/cache-helper';
 import { outboxIdMatches, deliverDirectOutbox } from '../../infrastructure/outbox/outbox-authority';
 
 export interface UserResponse {
@@ -111,12 +115,15 @@ export class UsersService {
     const updated = await this.prisma.user.update({
       where: { id },
       data: {
+        name: dto.name,
         phone: dto.phone,
         email: dto.email,
       },
       select: userResponseSelect,
     });
     await invalidateAuthAndPassport(this.redis, id);
+    // Cached leaderboard pages contain display names.
+    if (dto.name !== undefined) await bumpVersion(this.redis, CACHE_KEYS.leaderboardVersion());
     return formatUserResponse(updated);
   }
 
