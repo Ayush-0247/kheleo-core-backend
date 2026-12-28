@@ -1,6 +1,6 @@
 import { afterEach, describe, it, mock } from 'node:test';
 import * as assert from 'node:assert';
-import { scryptSync } from 'node:crypto';
+import { randomUUID, scryptSync } from 'node:crypto';
 import { IdentityService } from '../src/modules/identity/identity.service';
 import { PrismaService } from '../src/infrastructure/database/prisma.service';
 import { ConfigService } from '@nestjs/config';
@@ -18,12 +18,18 @@ import { LoginDto } from '../src/modules/auth/dto/login.dto';
 import { VerifyGovIdDto } from '../src/modules/auth/dto/verify-gov-id.dto';
 import {
   createAuthFixture,
+  createAuthPassportApp,
+  fixtureToken,
   TEST_DOCUMENT,
   TEST_PASSWORD,
   TEST_PASSWORD_HASH,
+  TEST_USER_ID,
 } from './helpers/auth-passport.fixture';
 import { JwtStrategy } from '../src/modules/auth/strategies/jwt.strategy';
 import { decode } from 'jsonwebtoken';
+import { RedisService } from '../src/infrastructure/cache/redis.service';
+import { CACHE_KEYS } from '../src/infrastructure/cache/cache-helper';
+import { UsersService } from '../src/modules/users/users.service';
 
 describe('Phase 2: Identity, Anti-Account Reset, & Passport Tests', () => {
   const mockConfigService = {
@@ -916,5 +922,78 @@ describe('Password authentication, signup without Gov ID, and Legit/Not Legit sc
     const ownPassport = await fixture.passports.getPassportByUserId(athleteId, selfViewer);
     assert.strictEqual(ownPassport.userId, athleteId);
     assert.strictEqual(ownPassport.identityStatus, 'UNVERIFIED');
+  });
+});
+
+describe('Athlete full name', () => {
+  it('leaves the name null at registration instead of deriving it from contact details', async () => {
+    for (const contact of [{ email: 'priya.k@example.com' }, { phone: '+919876543229' }]) {
+      const fixture = createAuthFixture();
+      const result = await fixture.auth.register({
+        ...contact,
+        password: 'SecurePassword123!',
+        role: UserRole.ATHLETE,
+      });
+      assert.strictEqual(result.user.name, null);
+      assert.strictEqual(fixture.state.user.name, null);
+    }
+  });
+
+  it('updates a trimmed name over HTTP and returns it from the passport endpoints', async () => {
+    const fixture = createAuthFixture();
+    const app = await createAuthPassportApp(fixture);
+    const send = (method: 'GET' | 'PATCH', url: string, payload?: object) =>
+      app.inject({
+        method,
+        url: `/api/v1/users/${url}`,
+        headers: {
+          authorization: `Bearer ${fixtureToken()}`,
+          'idempotency-key': randomUUID(),
+        },
+        ...(payload ? { payload } : {}),
+      });
+    try {
+      const updated = await send('PATCH', TEST_USER_ID, { name: '  Riya Sharma  ' });
+      assert.strictEqual(updated.statusCode, 200, updated.body);
+      assert.strictEqual(updated.json().data.name, 'Riya Sharma');
+      assert.strictEqual(fixture.state.user.name, 'Riya Sharma');
+      assert.strictEqual(fixture.state.user.email, 'athlete@fixture.test');
+
+      const profile = await send('GET', 'profile');
+      assert.strictEqual(profile.json().data.name, 'Riya Sharma');
+      const passport = await send('PATCH', 'profile', { heightCm: 170 });
+      assert.strictEqual(passport.json().data.name, 'Riya Sharma');
+      fixture.state.user.name = null;
+      assert.strictEqual((await fixture.passports.getPassport(TEST_USER_ID)).name, null);
+
+      for (const name of [' A ', '   ', 'x'.repeat(151)]) {
+        const rejected = await send('PATCH', TEST_USER_ID, { name });
+        assert.strictEqual(rejected.statusCode, 400, rejected.body);
+      }
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('clears the cached session, passport and leaderboard pages when the name changes', async () => {
+    const fixture = createAuthFixture();
+    const deleted: string[] = [];
+    const bumped: string[] = [];
+    const redis = {
+      isCacheEnabled: true,
+      get: async () => null,
+      set: async () => undefined,
+      del: async (key: string) => void deleted.push(key),
+      incr: async (key: string) => bumped.push(key),
+    } as unknown as RedisService;
+    const users = new UsersService(fixture.database, undefined, undefined, redis);
+    await users.update(TEST_USER_ID, { name: 'Riya Sharma' });
+    assert.deepStrictEqual(deleted.sort(), [
+      CACHE_KEYS.authUser(TEST_USER_ID),
+      CACHE_KEYS.passport(TEST_USER_ID),
+    ]);
+    assert.deepStrictEqual(bumped, [CACHE_KEYS.leaderboardVersion()]);
+    await users.update(TEST_USER_ID, { phone: '+919000000009' });
+    assert.strictEqual(bumped.length, 1);
   });
 });

@@ -81,6 +81,7 @@ const athletePassportSelect = {
   },
   user: {
     select: {
+      name: true,
       identityRecord: { select: { status: true } },
     },
   },
@@ -570,6 +571,7 @@ export class PassportService {
     return {
       userId: profile.userId,
       athleteProfileId: profile.id,
+      name: profile.user?.name ?? null,
       dateOfBirth: profile.dateOfBirth,
       gender: profile.gender,
       primarySport: profile.primarySport,
