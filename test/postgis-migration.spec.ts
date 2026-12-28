@@ -621,8 +621,13 @@ describe('PostGIS baseline migration', () => {
       district: 'Leaderboard district',
       limit: 1,
     };
+    await database.query('UPDATE users SET full_name=$2 WHERE id=$1', [
+      seeded[0]!.userId,
+      'Riya Sharma',
+    ]);
     const first = await service.list(query);
     assert.equal(first.source, 'database');
+    assert.equal(first.data[0]!.display_name, 'Riya Sharma');
     assert.equal(first.data.length, 1);
     assert.equal(first.data[0]!.athleteId, seeded[0]!.userId);
     assert.equal(first.data[0]!.gti, 92);
@@ -631,6 +636,7 @@ describe('PostGIS baseline migration', () => {
     assert.ok(first.nextCursor);
     const second = await service.list({ ...query, cursor: first.nextCursor! });
     assert.equal(second.data[0]!.athleteId, seeded[1]!.userId);
+    assert.equal(second.data[0]!.display_name, `Athlete ${seeded[1]!.userId.slice(0, 8)}`);
     assert.equal(second.data[0]!.rank, 2);
     assert.equal(second.nextCursor, null);
     const other = await service.list({ ...query, state: 'Karnataka' });

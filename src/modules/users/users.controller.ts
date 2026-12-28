@@ -81,7 +81,7 @@ export class UsersController {
 
   @Patch(':id')
   @UseInterceptors(IdempotencyInterceptor)
-  @ApiOperation({ summary: 'Update user contact details' })
+  @ApiOperation({ summary: 'Update user name and contact details' })
   @ApiResponse({ status: 200, description: 'User updated' })
   async update(
     @Param('id', ParseUUIDPipe) id: string,

@@ -31,6 +31,7 @@ export interface LeaderboardRow {
   rank: number;
   athleteId: string;
   profileId: string;
+  name: string | null;
   district: string;
   state: string;
   sport: SportType;
@@ -44,7 +45,7 @@ export interface LeaderboardRow {
   totalMatches: number;
   winCount: number;
 }
-export interface LeaderboardEntry extends LeaderboardRow {
+export interface LeaderboardEntry extends Omit<LeaderboardRow, 'name'> {
   athlete_id: string;
   profile_id: string;
   display_name: string;

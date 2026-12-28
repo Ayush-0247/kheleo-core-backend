@@ -167,9 +167,7 @@ export class AuthService {
     }
     const passwordHash = await this.hashPassword(rawPassword);
 
-    const resolvedName =
-      dto.name?.trim() ||
-      (dto.email ? dto.email.split('@')[0] : dto.phone ? `User-${dto.phone.slice(-4)}` : 'Athlete');
+    const resolvedName = dto.name?.trim() || null;
 
     const govId =
       dto.governmentId ??
@@ -267,7 +265,7 @@ export class AuthService {
                 },
                 data: {
                   ...(existingUser.passwordHash === null ? { passwordHash } : {}),
-                  ...(dto.name?.trim() ? { name: dto.name.trim() } : {}),
+                  ...(resolvedName ? { name: resolvedName } : {}),
                 },
               });
               if (updated.count !== 1) {
@@ -360,11 +358,7 @@ export class AuthService {
                 },
                 data: {
                   passwordHash,
-                  ...(dto.name?.trim()
-                    ? { name: dto.name.trim() }
-                    : !existingUser.name
-                      ? { name: resolvedName }
-                      : {}),
+                  ...(resolvedName ? { name: resolvedName } : {}),
                   ...(proof.email && !existingUser.email ? { email: proof.email } : {}),
                   ...(proof.phone && !existingUser.phone ? { phone: proof.phone } : {}),
                 },
