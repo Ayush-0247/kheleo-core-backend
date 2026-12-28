@@ -17,7 +17,7 @@ export class PrismaExceptionFilter implements ExceptionFilter {
     switch (exception.code) {
       case 'P2002':
         status = HttpStatus.CONFLICT;
-        detail = `A record with that unique value already exists (${(exception.meta?.['target'] as string[])?.join(', ') ?? 'unknown field'}).`;
+        detail = `A record with that unique value already exists (${this.formatTarget(exception.meta?.['target'])}).`;
         break;
       case 'P2025':
         status = HttpStatus.NOT_FOUND;
@@ -26,6 +26,18 @@ export class PrismaExceptionFilter implements ExceptionFilter {
       case 'P2003':
         status = HttpStatus.BAD_REQUEST;
         detail = 'A related record referenced by a foreign key was not found.';
+        break;
+      case 'P2034':
+        status = HttpStatus.CONFLICT;
+        detail = 'The request conflicted with another update. Please try again.';
+        break;
+      case 'P2000':
+        status = HttpStatus.BAD_REQUEST;
+        detail = 'A provided value is too long.';
+        break;
+      case 'P2023':
+        status = HttpStatus.BAD_REQUEST;
+        detail = 'A provided value or identifier is malformed.';
         break;
       default:
         this.logger.error(`Prisma error ${exception.code}`, exception.message);
@@ -42,5 +54,12 @@ export class PrismaExceptionFilter implements ExceptionFilter {
         instance: request.url,
         timestamp: new Date().toISOString(),
       });
+  }
+
+  /** Prisma reports the target as a list of fields or as a constraint name. */
+  private formatTarget(target: unknown): string {
+    if (Array.isArray(target) && target.length > 0) return target.join(', ');
+    if (typeof target === 'string' && target) return target;
+    return 'unknown field';
   }
 }
