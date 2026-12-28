@@ -123,7 +123,7 @@ function rankBySport(
 interface ReconciliationOptions {
   readonly apply?: boolean;
   readonly baselineOnly?: boolean;
-  // Retained for CLI compatibility; it never resets healthy onboarding baselines.
+  // Retained for CLI compatibility; unmeasured placeholder scores are always reset to zero.
   readonly resetUnmeasuredBaseline?: boolean;
 }
 
@@ -217,7 +217,6 @@ async function reconcileSnapshot(
       healthAlertsCount: Number(p.alerts_count),
       matchesCount: Number(p.matches_count),
       totalPassportMatches: Number(p.total_passport_matches),
-      onboardingGti: existingCurrentGti > 0 ? existingCurrentGti : 30,
     };
 
     const reconciled = evaluateGtiBreakdown({ ...commonInput, legacyMatchActivityCheck: false });
@@ -235,16 +234,14 @@ async function reconcileSnapshot(
       authoritativeWearable > 0 ||
       authoritativeMatch > 0;
 
-    const wipedOnboarding =
+    const unmeasuredPlaceholder =
       !hasAnyEvidence &&
-      existingCurrentGti <= 0 &&
-      existingGti <= 0 &&
-      biomechanical === 0 &&
-      authoritativeWearable === 0 &&
-      authoritativeMatch === 0 &&
+      [0, 30].includes(existingCurrentGti) &&
+      [0, 30].includes(existingGti) &&
       [0, 50].includes(existingWearableScore) &&
-      [0, 50].includes(existingMatchPerfScore);
-    if (wipedOnboarding) {
+      [0, 50].includes(existingMatchPerfScore) &&
+      existingCurrentGti + existingGti + existingWearableScore + existingMatchPerfScore > 0;
+    if (unmeasuredPlaceholder) {
       categories.push('UNMEASURED_SYNTHETIC_BASELINE');
     }
     if (
@@ -273,22 +270,22 @@ async function reconcileSnapshot(
 
     const beforeComposite = existingGti > 0 ? existingGti : existingCurrentGti;
     const canUpdate =
-      wipedOnboarding ||
+      unmeasuredPlaceholder ||
       (!options.baselineOnly &&
         hasAnyEvidence &&
         !categories.includes('CUSTOM_LEGACY_SCORE_REVIEW'));
-    const afterComposite = canUpdate ? (wipedOnboarding ? 30 : reconciled.gti) : existingCurrentGti;
+    const afterComposite = canUpdate ? reconciled.gti : existingCurrentGti;
     const proposedScores = canUpdate
       ? {
           gti: afterComposite,
           currentGti: afterComposite,
-          wearableScore: wipedOnboarding
-            ? 50
+          wearableScore: unmeasuredPlaceholder
+            ? 0
             : hasWearableEvidence
               ? authoritativeWearable
               : existingWearableScore,
-          matchPerfScore: wipedOnboarding
-            ? 50
+          matchPerfScore: unmeasuredPlaceholder
+            ? 0
             : hasMatchEvidence
               ? authoritativeMatch
               : existingMatchPerfScore,

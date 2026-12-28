@@ -226,6 +226,9 @@ describe('Wave 2: real SQL intents coordinate direct delivery, polling and worke
 
   it('post-commit relay failure and BullMQ retry preserve one history while the outbox retries the relay', async () => {
     const { userId, profileId } = await f.seedAthlete();
+    await f.db.query('UPDATE athlete_profiles SET training_consistency_score=5 WHERE id=$1', [
+      profileId,
+    ]);
     await f.db.exec('DELETE FROM outbox_events');
     failRelay = true;
     const service = new GtiService(f.prisma, boards, queue, ws);

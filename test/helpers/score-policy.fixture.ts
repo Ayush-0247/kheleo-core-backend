@@ -25,7 +25,6 @@ export function scorePolicyFixture(
     healthAlertsCount: 0,
     matchesCount: matches.length,
     totalPassportMatches: sports.reduce((sum, row) => sum + Number(row.totalMatches ?? 0), 0),
-    onboardingGti: Number(profile.currentGti) > 0 ? Number(profile.currentGti) : 30,
     watchQualified,
   });
   return {

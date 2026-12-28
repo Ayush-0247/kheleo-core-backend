@@ -143,6 +143,107 @@ describe('PostGIS baseline migration', () => {
     }
   });
 
+  it('resets only synthetic scores with nothing measured behind them', async () => {
+    const legacy = new PGlite('memory://', { extensions: { postgis } });
+    try {
+      const root = resolve(__dirname, '../prisma/migrations');
+      const latest = '20261228000000_unmeasured_scores_start_at_zero';
+      for (const entry of readdirSync(root, { withFileTypes: true })
+        .filter((item) => item.isDirectory() && item.name < latest)
+        .sort((a, b) => a.name.localeCompare(b.name)))
+        await legacy.exec(readFileSync(resolve(root, entry.name, 'migration.sql'), 'utf8'));
+
+      const seed = async (scores = 'current_gti=30,gti=30') => {
+        const [userId, profileId] = [randomUUID(), randomUUID()];
+        await legacy.query('INSERT INTO users(id,updated_at) VALUES($1,now())', [userId]);
+        await legacy.query(
+          "INSERT INTO athlete_profiles(id,user_id,primary_sport,district,state,updated_at) VALUES($1,$2,'CRICKET','Pune','Maharashtra',now())",
+          [profileId, userId],
+        );
+        await legacy.query(`UPDATE athlete_profiles SET ${scores} WHERE id=$1`, [profileId]);
+        return { userId, profileId };
+      };
+      const unmeasured = [
+        await seed(),
+        await seed('current_gti=30'),
+        await seed('current_gti=0'),
+        await seed(),
+        await seed(),
+      ];
+      // Neither an empty wearable session nor an unplayed sport record is a measurement.
+      await legacy.query(
+        "INSERT INTO wearable_sessions(id,athlete_id,session_date,source,readings_count) VALUES($1,$2,current_date,'BLE',0)",
+        [randomUUID(), unmeasured[3]!.userId],
+      );
+      await legacy.query(
+        "INSERT INTO sport_passport_records(id,athlete_id,sport,primary_role,updated_at) VALUES($1,$2,'CRICKET','GENERAL_ATHLETE',now())",
+        [randomUUID(), unmeasured[4]!.profileId],
+      );
+
+      const drilled = await seed();
+      await legacy.query(
+        `INSERT INTO drill_submissions(id,athlete_id,sport,drill_type,form_score,frames_analyzed,flaw_flags,joint_angles_summary,signature_hash)
+        VALUES($1,$2,'CRICKET','BOWLING',0,100,'[]','{}',$3)`,
+        [randomUUID(), drilled.userId, 'a'.repeat(64)],
+      );
+      const monitored = await seed();
+      await legacy.query(
+        "INSERT INTO wearable_sessions(id,athlete_id,session_date,source,readings_count) VALUES($1,$2,current_date,'BLE',1)",
+        [randomUUID(), monitored.userId],
+      );
+      const played = await seed();
+      await legacy.query(
+        "INSERT INTO sport_passport_records(id,athlete_id,sport,primary_role,total_matches,updated_at) VALUES($1,$2,'FOOTBALL','GENERAL_ATHLETE',1,now())",
+        [randomUUID(), played.profileId],
+      );
+      const verified = await seed();
+      // Skip foreign keys so the result does not need a whole tournament.
+      await legacy.exec('SET session_replication_role = replica');
+      await legacy.query(
+        `INSERT INTO verified_match_results(id,bracket_id,reported_by_id,request_key,fingerprint,participant_athlete_ids,winner_athlete_ids)
+        VALUES($1,$1,$2,'key','fingerprint',ARRAY[$2::uuid],'{}')`,
+        [randomUUID(), verified.userId],
+      );
+      await legacy.exec('SET session_replication_role = origin');
+      const kept = [
+        drilled,
+        monitored,
+        played,
+        verified,
+        await seed('biomechanical_score=20'),
+        await seed('training_consistency_score=5'),
+        await seed('match_performance_score=40'),
+        await seed('current_gti=62,wearable_score=72,match_perf_score=68'),
+      ];
+
+      const scores = async (id: string) =>
+        (
+          await legacy.query<{ scores: string[] }>(
+            'SELECT ARRAY[current_gti::float8,gti,wearable_score::float8,match_perf_score::float8] AS scores FROM athlete_profiles WHERE id=$1',
+            [id],
+          )
+        ).rows[0]!.scores.map(Number);
+      const before = await Promise.all(kept.map(({ profileId }) => scores(profileId)));
+      await legacy.exec('CREATE ROLE anon');
+      await legacy.exec(readFileSync(resolve(root, latest, 'migration.sql'), 'utf8'));
+
+      for (const { profileId } of unmeasured)
+        assert.deepEqual(await scores(profileId), [0, 0, 0, 0]);
+      assert.deepEqual(await Promise.all(kept.map(({ profileId }) => scores(profileId))), before);
+      const onboarding = await legacy.query<{ gti: number }>(
+        "SELECT effective_gti AS gti FROM athlete_score_policy WHERE calculation_mode='ONBOARDING_BASELINE'",
+      );
+      assert.ok(onboarding.rows.length >= unmeasured.length);
+      assert.ok(onboarding.rows.every((row) => row.gti === 0));
+      const view = await legacy.query<{ options: string[]; anon: boolean }>(
+        "SELECT reloptions AS options, has_table_privilege('anon',oid,'SELECT') AS anon FROM pg_class WHERE relname='athlete_score_policy'",
+      );
+      assert.deepEqual(view.rows[0], { options: ['security_invoker=true'], anon: false });
+    } finally {
+      await legacy.close();
+    }
+  });
+
   async function createUser(): Promise<string> {
     const userId = randomUUID();
     await database.query('INSERT INTO users (id, updated_at) VALUES ($1, now())', [userId]);
@@ -737,7 +838,7 @@ describe('PostGIS baseline migration', () => {
         [randomUUID(), userId, randomUUID().replaceAll('-', '').padEnd(64, '0')],
       );
       await database.query(
-        `UPDATE athlete_profiles SET state=$2,gender=$3,tier_classification=$4,primary_sport=$5,gti=0,current_gti=88 WHERE id=$1`,
+        `UPDATE athlete_profiles SET state=$2,gender=$3,tier_classification=$4,primary_sport=$5,gti=0,current_gti=88,training_consistency_score=88 WHERE id=$1`,
         [
           profileId,
           index === 3 ? 'Karnataka' : 'Maharashtra',
