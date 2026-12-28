@@ -252,7 +252,12 @@ describe('Phase 2 Task 7: Multi-Layer Redis Caching, Invalidation & Outage Fallb
       r: RedisService,
     ) => typeof f.services.leaderboards)(f.prisma, redis);
 
-    f.setProfile({ gti: 92, currentGti: new Prisma.Decimal(92), primarySport: SportType.CRICKET });
+    f.setProfile({
+      gti: 92,
+      currentGti: new Prisma.Decimal(92),
+      trainingConsistencyScore: 92,
+      primarySport: SportType.CRICKET,
+    });
     await leaderboards.syncAthlete(ATHLETE_ID);
     await leaderboards.syncAthlete(OPPONENT_ID);
 

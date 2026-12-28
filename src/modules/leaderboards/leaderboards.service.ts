@@ -11,6 +11,7 @@ import {
   readVersion,
 } from '../../infrastructure/cache/cache-helper';
 import { normalizeLocationName } from '../../common/constants/india-locations';
+import { athleteDisplayName } from '../../common/utils/athlete-display-name';
 import { loadAthleteScorePolicies } from '../gti/biomechanical-policy';
 import {
   LeaderboardCursor,
@@ -140,12 +141,12 @@ export class LeaderboardsService {
     total: number,
     source: LeaderboardPage['source'],
   ): LeaderboardPage {
-    const data = rows.slice(0, query.limit).map((row) => ({
+    const data = rows.slice(0, query.limit).map(({ name, ...row }) => ({
       ...row,
       rank: Number(row.rank),
       athlete_id: row.athleteId,
       profile_id: row.profileId,
-      display_name: `Athlete ${row.athleteId.slice(0, 8)}`,
+      display_name: athleteDisplayName(row.athleteId, name),
       tier_classification: row.tierClassification,
       primary_sport: row.sport,
       primary_role: row.primaryRole,
@@ -296,6 +297,7 @@ export class LeaderboardsService {
             matchPerformanceScore: true,
             gender: true,
             tierClassification: true,
+            user: { select: { name: true } },
             sportRecords: {
               ...(query.sport && query.sport !== 'ALL' ? { where: { sport: query.sport } } : {}),
               select: {
@@ -322,6 +324,7 @@ export class LeaderboardsService {
             rank: offset + index + 1,
             athleteId: id,
             profileId: profile.id,
+            name: profile.user?.name ?? null,
             district: profile.district,
             state: profile.state,
             sport: profile.primarySport!,
@@ -392,7 +395,7 @@ export class LeaderboardsService {
       Array<CountedRow | { athleteId: null; totalCount: number }>
     >(Prisma.sql`
       WITH eligible AS (
-        SELECT p.user_id AS "athleteId", p.id AS "profileId", p.district, p.state, p.primary_sport AS sport, p.gender,
+        SELECT p.user_id AS "athleteId", p.id AS "profileId", u.full_name AS name, p.district, p.state, p.primary_sport AS sport, p.gender,
           p.tier_classification AS "tierClassification", r.primary_role AS "primaryRole",
           COALESCE(r.total_matches,0)::int AS "totalMatches", COALESCE(r.win_count,0)::int AS "winCount",
           p.effective_gti AS gti,

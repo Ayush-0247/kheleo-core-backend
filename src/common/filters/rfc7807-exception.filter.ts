@@ -60,20 +60,21 @@ export class Rfc7807ExceptionFilter implements ExceptionFilter {
     if (exception instanceof HttpException) {
       const res = exception.getResponse();
       if (typeof res === 'object' && res !== null) {
-        const { error, message, ...rest } = res as Record<string, unknown>;
+        const { error, message, statusCode, ...rest } = res as Record<string, unknown>;
         extraDetails = rest;
       }
     }
 
+    // Extra details go first so a payload can never overwrite the standard fields.
     const problem: ProblemDetails & Record<string, unknown> = {
+      ...extraDetails,
       type: `https://api.kheleo.com/errors/http-${status}`,
       title,
       status,
       detail,
       instance: request.url,
-      invalidParams,
+      ...(invalidParams ? { invalidParams } : {}),
       timestamp: new Date().toISOString(),
-      ...extraDetails,
     };
 
     void response.status(status).header('Content-Type', 'application/problem+json').send(problem);

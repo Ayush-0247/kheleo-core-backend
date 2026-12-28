@@ -7,6 +7,7 @@ import {
 import { AlertSeverity, Prisma, ScoutDossier, UserRole, VerificationStatus } from '@prisma/client';
 import { PrismaService } from '../../infrastructure/database/prisma.service';
 import { loadAthleteScorePolicies } from '../gti/biomechanical-policy';
+import { athleteDisplayName } from '../../common/utils/athlete-display-name';
 import { AuthenticatedJwtUser } from '../../common/guards/jwt-auth.guard';
 import { runSerializableTransaction } from '../../common/database/serializable-transaction';
 import { OutreachDto, OutreachAction } from './dto/outreach.dto';
@@ -187,6 +188,7 @@ export class ScoutsDossiersService {
         },
         user: {
           select: {
+            name: true,
             isActive: true,
             identityRecord: { select: { status: true } },
             drillSubmissions: {
@@ -256,7 +258,7 @@ export class ScoutsDossiersService {
     return {
       athlete_id: profile.userId,
       profile_id: profile.id,
-      display_name: `Athlete ${profile.userId.slice(0, 8)}`,
+      display_name: athleteDisplayName(profile.userId, profile.user.name),
       district: profile.district,
       state: profile.state,
       tier_classification: profile.tierClassification,

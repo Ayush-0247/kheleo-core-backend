@@ -36,7 +36,11 @@ describe('Prompt 3 scoped scouting contracts', () => {
       district: 'Shared',
       limit: 1,
     };
+    f.state.tables.user.get(ATHLETE_ID)!.name = 'Riya Sharma';
+    f.state.tables.user.get(OPPONENT_ID)!.name = null;
     const first = await f.services.leaderboards.list(query);
+    assert.equal(first.data[0]?.display_name, `Athlete ${OPPONENT_ID.slice(0, 8)}`);
+    assert.equal('name' in first.data[0]!, false);
     assert.equal(first.success, true);
     assert.equal(first.total, 2);
     assert.equal(first.has_more, true);
@@ -45,6 +49,7 @@ describe('Prompt 3 scoped scouting contracts', () => {
     assert.equal(first.data[0]?.total_matches, 0);
     const second = await f.services.leaderboards.list({ ...query, cursor_id: first.next_cursor! });
     assert.equal(second.data[0]?.athlete_id, ATHLETE_ID);
+    assert.equal(second.data[0]?.display_name, 'Riya Sharma');
     assert.equal(second.data[0]?.rank, 2);
     assert.equal(second.has_more, false);
     assert.equal(f.zsets.get('leaderboard:global:ALL')?.size, 2);
@@ -202,6 +207,7 @@ describe('Prompt 3 scoped scouting contracts', () => {
         createdAt: new Date(Date.UTC(2026, 0, index + 1)),
       });
     const data = await f.dossiers.getDossier(TEST_USER_ID, { sub: TEST_USER_ID, role: 'ATHLETE' });
+    assert.equal(data.display_name, 'Test Athlete');
     assert.equal(data.gti_history.length, 30);
     assert.equal(data.gti_history[0]?.gti, 0);
     assert.equal(data.gti_history.at(-1)?.gti, 29);
@@ -212,5 +218,13 @@ describe('Prompt 3 scoped scouting contracts', () => {
     assert.equal(data.wearable_summary.avg_heart_rate, null);
     assert.equal(data.wearable_summary.avg_spo2, null);
     assert.equal(data.scout_outreach, null);
+    for (const name of [null, '', '   ']) {
+      f.state.user.name = name;
+      const unnamed = await f.dossiers.getDossier(TEST_USER_ID, {
+        sub: TEST_USER_ID,
+        role: 'ATHLETE',
+      });
+      assert.equal(unnamed.display_name, `Athlete ${TEST_USER_ID.slice(0, 8)}`);
+    }
   });
 });
