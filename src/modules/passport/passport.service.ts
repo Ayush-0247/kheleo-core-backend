@@ -17,6 +17,7 @@ import { PaginatedResponseDto } from '../../common/dto/paginated-response.dto';
 import { Prisma, SportPassportRecord, VerificationStatus } from '@prisma/client';
 import { runSerializableTransaction } from '../../common/database/serializable-transaction';
 import { loadAthleteScorePolicies } from '../gti/biomechanical-policy';
+import { resolveProfileComponentScores } from '../gti/gti-score-reconciliation';
 import { assertAccountAccess } from '../../common/auth/account-access';
 import { AuthenticatedJwtUser } from '../../common/guards/jwt-auth.guard';
 import { RedisService } from '../../infrastructure/cache/redis.service';
@@ -111,10 +112,8 @@ export class PassportService {
     userId: string,
     viewer?: AuthenticatedJwtUser,
   ): Promise<AthletePassportDto> {
-    let loadedFromDatabase = false;
     const loadPassport = async (): Promise<AthletePassportDto> => {
-      loadedFromDatabase = true;
-      let profile = await this.prisma.athleteProfile.findUnique({
+      const profile = await this.prisma.athleteProfile.findUnique({
         where: { userId },
         select: athletePassportSelect,
       });
@@ -123,43 +122,6 @@ export class PassportService {
         throw new NotFoundException(
           `Digital Sports Passport for user ${userId} not found. Please create a profile first.`,
         );
-      }
-
-      if (this.hasWipedOnboardingSignature(profile)) {
-        const healed = await runSerializableTransaction(this.prisma, async (tx) => {
-          const current = await tx.athleteProfile.findUniqueOrThrow({
-            where: { userId },
-            select: athletePassportSelect,
-          });
-          if (!this.hasWipedOnboardingSignature(current))
-            return { profile: current, repaired: false };
-          const evidence = await Promise.all([
-            tx.drillSubmission.count({ where: { athleteId: userId } }),
-            tx.wearableSession.count({ where: { athleteId: userId, readingsCount: { gt: 0 } } }),
-            tx.verifiedMatchResult.count({ where: { participantAthleteIds: { has: userId } } }),
-            tx.sportPassportRecord.count({
-              where: { athleteId: current.id, totalMatches: { gt: 0 } },
-            }),
-          ]);
-          if (evidence.some((count) => count > 0)) return { profile: current, repaired: false };
-          return {
-            profile: await tx.athleteProfile.update({
-              where: { id: current.id },
-              data: { currentGti: new Prisma.Decimal(30), gti: 30 },
-              select: athletePassportSelect,
-            }),
-            repaired: true,
-          };
-        });
-        profile = healed.profile;
-        if (healed.repaired)
-          await deliverDirectOutbox(
-            this.prisma,
-            healed,
-            'LEADERBOARD',
-            (payload) => outboxIdMatches(payload.athleteId, userId),
-            () => this.leaderboards?.syncAthlete(userId, undefined, true),
-          );
       }
 
       let identityStatus = profile.user?.identityRecord?.status;
@@ -174,20 +136,7 @@ export class PassportService {
 
       return this.mapToAthletePassportDto(profile, identityStatus);
     };
-    const key = CACHE_KEYS.passport(userId);
-    let dto = await readThroughCache(this.redis, key, 120, loadPassport);
-    // Cached incident-era zeros must reach the evidence check without waiting for the TTL.
-    if (
-      !loadedFromDatabase &&
-      dto.currentGti === 0 &&
-      dto.biomechanicalScore === 0 &&
-      dto.wearableScore === 50 &&
-      dto.matchPerfScore === 50 &&
-      dto.sportRecords.every((record) => record.totalMatches === 0)
-    ) {
-      await invalidateCacheKeys(this.redis, [key]);
-      dto = await readThroughCache(this.redis, key, 120, loadPassport);
-    }
+    const dto = await readThroughCache(this.redis, CACHE_KEYS.passport(userId), 120, loadPassport);
 
     if (viewer?.role === 'SCOUT' && viewer.sub !== userId) {
       if (dto.identityStatus !== VerificationStatus.VERIFIED) {
@@ -212,18 +161,6 @@ export class PassportService {
           calculationMode: policy.calculationMode,
         }
       : dto;
-  }
-
-  private hasWipedOnboardingSignature(profile: AthletePassportRecord): boolean {
-    return (
-      Number(profile.currentGti) === 0 &&
-      Number(profile.biomechanicalScore ?? 0) === 0 &&
-      Number(profile.trainingConsistencyScore ?? 0) === 0 &&
-      Number(profile.matchPerformanceScore ?? 0) === 0 &&
-      Number(profile.wearableScore) === 50 &&
-      Number(profile.matchPerfScore) === 50 &&
-      (profile.sportRecords ?? []).every((record) => (record.totalMatches ?? 0) === 0)
-    );
   }
 
   /**
@@ -567,6 +504,10 @@ export class PassportService {
       }
     }
 
+    const scores = resolveProfileComponentScores(profile, {
+      preserveUnmeasuredOnboardingDefaults: false,
+    });
+
     return {
       userId: profile.userId,
       athleteProfileId: profile.id,
@@ -599,11 +540,11 @@ export class PassportService {
         weightKg: profile.weightKg ? Number(profile.weightKg) : null,
         dominantSide: normalizeDominantSide(profile.dominantSide) ?? profile.dominantSide,
       },
-      currentGti: Number(profile.currentGti),
-      wearableScore: Number(profile.wearableScore),
-      matchPerfScore: Number(profile.matchPerfScore),
+      currentGti: scores.currentGti,
+      wearableScore: scores.wearableScore,
+      matchPerfScore: scores.matchPerfScore,
       posturePoints: profile.posturePoints,
-      biomechanicalScore: Number(profile.biomechanicalScore ?? 0),
+      biomechanicalScore: scores.biomechanicalScore,
       identityStatus:
         identityStatusOverride ??
         profile.user?.identityRecord?.status ??

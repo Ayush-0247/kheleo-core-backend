@@ -97,8 +97,8 @@ export class GtiService {
         }
       }
       const rawBiomechanicalScore = profile.biomechanicalScore ?? 0;
-      const wearableScore = profile.trainingConsistencyScore ?? 0;
-      const matchPerformanceScore = profile.matchPerformanceScore ?? 0;
+      const rawWearableScore = profile.trainingConsistencyScore ?? 0;
+      const rawMatchPerformanceScore = profile.matchPerformanceScore ?? 0;
 
       const [drills, sessions, healthAlerts, matches, sportRecords, policies] = await Promise.all([
         tx.drillSubmission.count({ where: { athleteId: profile.userId } }),
@@ -125,36 +125,32 @@ export class GtiService {
       const watchExpiresAt = policies.get(profile.userId)?.watchExpiresAt ?? null;
 
       const totalMatches = (sportRecords ?? []).reduce((sum, r) => sum + (r.totalMatches || 0), 0);
-      const { gti, biomechanicalScore, w1, w2, w3, evidence, provisional, isUnmeasuredOnboarding } =
-        evaluateGtiBreakdown({
-          biomechanicalScore: rawBiomechanicalScore,
-          watchQualified,
-          wearableScore,
-          matchPerformanceScore,
-          drillsCount: drills,
-          sessionsCount: sessions,
-          healthAlertsCount: healthAlerts,
-          matchesCount: matches,
-          totalPassportMatches: totalMatches,
-          onboardingGti: Number(profile.currentGti) > 0 ? Number(profile.currentGti) : 30,
-        });
+      const {
+        gti,
+        biomechanicalScore,
+        wearableScore,
+        matchPerformanceScore,
+        w1,
+        w2,
+        w3,
+        evidence,
+        provisional,
+        isUnmeasuredOnboarding,
+      } = evaluateGtiBreakdown({
+        biomechanicalScore: rawBiomechanicalScore,
+        watchQualified,
+        wearableScore: rawWearableScore,
+        matchPerformanceScore: rawMatchPerformanceScore,
+        drillsCount: drills,
+        sessionsCount: sessions,
+        healthAlertsCount: healthAlerts,
+        matchesCount: matches,
+        totalPassportMatches: totalMatches,
+      });
       const previousGti = profile.gti || Number(profile.currentGti);
       const calculationMode = isUnmeasuredOnboarding
         ? ('ONBOARDING_BASELINE' as const)
         : ('WEIGHTED' as const);
-
-      const effectiveWearableScore =
-        isUnmeasuredOnboarding && wearableScore === 0
-          ? Number(profile.wearableScore) > 0
-            ? Number(profile.wearableScore)
-            : 50
-          : wearableScore;
-      const effectiveMatchScore =
-        isUnmeasuredOnboarding && matchPerformanceScore === 0
-          ? Number(profile.matchPerfScore) > 0
-            ? Number(profile.matchPerfScore)
-            : 50
-          : matchPerformanceScore;
 
       // Only write the derived composite. Component writers own their respective scores.
       await tx.athleteProfile.update({
@@ -196,8 +192,8 @@ export class GtiService {
         data: {
           athleteId: profile.id,
           biomechanicalScore: new Prisma.Decimal(biomechanicalScore),
-          wearableScore: new Prisma.Decimal(effectiveWearableScore),
-          matchScore: new Prisma.Decimal(effectiveMatchScore),
+          wearableScore: new Prisma.Decimal(wearableScore),
+          matchScore: new Prisma.Decimal(matchPerformanceScore),
           compositeGti: new Prisma.Decimal(gti),
           calculationFactors: {
             w1,
@@ -218,8 +214,8 @@ export class GtiService {
                     gti,
                     previousGti,
                     biomechanicalScore,
-                    wearableScore: effectiveWearableScore,
-                    matchPerformanceScore: effectiveMatchScore,
+                    wearableScore,
+                    matchPerformanceScore,
                     eliteBreached: gti >= 85,
                     scoutAlertTriggered: alert !== null && existing === null,
                     evidence,
@@ -242,8 +238,8 @@ export class GtiService {
         gti,
         previousGti,
         biomechanicalScore,
-        wearableScore: effectiveWearableScore,
-        matchPerformanceScore: effectiveMatchScore,
+        wearableScore,
+        matchPerformanceScore,
         evidence,
         provisional,
         alert,

@@ -458,9 +458,6 @@ export class AuthService {
             dominantSide: normalizedDominant ?? dto.profile.dominantSide,
             locationLat: coords.lat,
             locationLng: coords.lng,
-            currentGti: 30.0,
-            wearableScore: 50.0,
-            matchPerfScore: 50.0,
           },
         });
         profileId = profile.id;

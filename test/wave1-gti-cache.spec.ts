@@ -94,7 +94,7 @@ describe('Wave 1: actual services against migrated memory-only PostgreSQL', () =
     await f.db.close();
   });
 
-  it('uses the real seven-column SQL defaults and records the onboarding override explicitly', async () => {
+  it('uses the real seven-column SQL defaults and keeps an unmeasured recalculation at zero', async () => {
     const { userId, profileId } = await f.seedAthlete();
     const row = (
       await f.db.query(
@@ -102,11 +102,14 @@ describe('Wave 1: actual services against migrated memory-only PostgreSQL', () =
         [profileId],
       )
     ).rows[0]!;
-    assert.deepEqual(Object.values(row).map(Number), [30, 0, 0, 0, 50, 0, 50]);
+    assert.deepEqual(Object.values(row).map(Number), [0, 0, 0, 0, 0, 0, 0]);
     const result = await new GtiService(f.prisma, leaderboards, queue, ws).recalculateAthleteGti(
       userId,
     );
-    assert.equal(result.gti, 30);
+    assert.equal(result.gti, 0);
+    assert.equal(result.biomechanicalScore, 0);
+    assert.equal(result.wearableScore, 0);
+    assert.equal(result.matchPerformanceScore, 0);
     assert.equal(result.calculationMode, 'ONBOARDING_BASELINE');
     assert.deepEqual(result.weights, { w1: 0, w2: 0, w3: 0 });
     const factors = (
@@ -115,7 +118,7 @@ describe('Wave 1: actual services against migrated memory-only PostgreSQL', () =
         [profileId],
       )
     ).rows[0]!.calculation_factors;
-    assert.equal(factors.baselineGti, 30);
+    assert.equal(factors.baselineGti, 0);
     assert.equal(factors.calculationMode, result.calculationMode);
   });
 
@@ -177,34 +180,42 @@ describe('Wave 1: actual services against migrated memory-only PostgreSQL', () =
     assert.deepEqual(result.weights, { w1: 0, w2: 1, w3: 0 });
   });
 
-  it('heals exact wiped onboarding on a cold or already-cached Passport read', async () => {
-    for (const cached of [false, true]) {
-      const { userId, profileId } = await f.seedAthlete();
-      const redis = memoryRedis();
-      const passport = new PassportService(
-        f.prisma,
-        leaderboards,
-        undefined,
-        redis as unknown as RedisService,
+  it('returns zero to passports and scouts, and never writes to an unmeasured athlete on read', async () => {
+    const stored = async (id: string) =>
+      (await f.db.query('SELECT * FROM athlete_profiles WHERE id=$1', [id])).rows[0];
+    for (const [gti, component] of [
+      [0, 0],
+      [0, 50],
+      [30, 50],
+    ]) {
+      const { userId, profileId } = await f.seedAthlete(true);
+      await f.db.query(
+        "UPDATE athlete_profiles SET primary_sport='FOOTBALL',current_gti=$2::int,gti=$2::int,wearable_score=$3::int,match_perf_score=$3::int WHERE id=$1",
+        [profileId, gti, component],
       );
-      const initial = await passport.getPassportByUserId(userId);
-      await f.db.query('UPDATE athlete_profiles SET current_gti=0,gti=0 WHERE id=$1', [profileId]);
-      if (cached)
-        redis.values.set(
-          CACHE_KEYS.passport(userId),
-          JSON.stringify({ ...initial, currentGti: 0 }),
+      const before = await stored(profileId);
+      const redis = memoryRedis() as unknown as RedisService;
+      const passports = new PassportService(f.prisma, leaderboards, undefined, redis);
+      for (const read of ['cold', 'cached']) {
+        const passport = await passports.getPassportByUserId(userId);
+        assert.deepEqual(
+          [
+            passport.currentGti,
+            passport.biomechanicalScore,
+            passport.wearableScore,
+            passport.matchPerfScore,
+          ],
+          [0, 0, 0, 0],
+          read,
         );
-      else redis.values.clear();
-      assert.equal((await passport.getPassportByUserId(userId)).currentGti, 30);
-      const row = (
-        await f.db.query<{ current_gti: string; gti: number }>(
-          'SELECT current_gti,gti FROM athlete_profiles WHERE id=$1',
-          [profileId],
-        )
-      ).rows[0]!;
-      assert.equal(Number(row.current_gti), 30);
-      assert.equal(row.gti, 30);
-      assert.ok(synced.includes(userId));
+      }
+      assert.deepEqual(await stored(profileId), before);
+      const feed = await new ScoutsService(f.prisma).getScoutFeed({ sport: 'FOOTBALL', limit: 20 });
+      const prospect = feed.data.find((row) => row.athlete_id === userId)!;
+      assert.deepEqual(
+        [prospect.gti, prospect.training_consistency_score, prospect.match_performance_score],
+        [0, 0, 0],
+      );
     }
   });
 
@@ -232,7 +243,7 @@ describe('Wave 1: actual services against migrated memory-only PostgreSQL', () =
     );
     const untouched = await gti.recalculateAthleteGti(secondary.userId);
     assert.equal(untouched.evidence.matchPerformance, 'NOT_AVAILABLE');
-    assert.equal(untouched.gti, 30);
+    assert.equal(untouched.gti, 0);
     await f.db.query('UPDATE athlete_profiles SET primary_sport=NULL WHERE id=$1', [
       secondary.profileId,
     ]);
@@ -241,7 +252,7 @@ describe('Wave 1: actual services against migrated memory-only PostgreSQL', () =
     assert.equal(noPrimary.gti, 0);
   });
 
-  it('preserves measured zero drills but restores onboarding when only a safety alert exists', async () => {
+  it('keeps both measured zero drills and unmeasured athletes with only a safety alert at zero', async () => {
     const drilled = await f.seedAthlete();
     await new DrillsService(f.prisma, queue).submitDrill(
       drilled.userId,
@@ -273,7 +284,7 @@ describe('Wave 1: actual services against migrated memory-only PostgreSQL', () =
     );
     assert.equal(
       (await new PassportService(f.prisma).getPassportByUserId(alerted.userId)).currentGti,
-      30,
+      0,
     );
     const empty = await f.seedAthlete();
     await f.db.query('UPDATE athlete_profiles SET current_gti=0,gti=0 WHERE id=$1', [
@@ -285,11 +296,11 @@ describe('Wave 1: actual services against migrated memory-only PostgreSQL', () =
     );
     assert.equal(
       (await new PassportService(f.prisma).getPassportByUserId(empty.userId)).currentGti,
-      30,
+      0,
     );
   });
 
-  it('uses the corrected starter score and watch cap in the real tournament eligibility path before stored scores catch up', async () => {
+  it('uses the zero starter score and watch cap in the real tournament eligibility path before stored scores catch up', async () => {
     const { userId, profileId } = await f.seedAthlete();
     await f.db.query(
       "UPDATE athlete_profiles SET date_of_birth='2000-01-01',gender='MALE',current_gti=0,gti=0 WHERE id=$1",
@@ -300,7 +311,7 @@ describe('Wave 1: actual services against migrated memory-only PostgreSQL', () =
       bracket: {
         findUnique: async () => ({
           tournamentId: 'test-tournament',
-          minGti: 20,
+          minGti: 0,
           maxGti: 100,
           tournament: {
             status: 'REGISTRATION_OPEN',
@@ -311,7 +322,7 @@ describe('Wave 1: actual services against migrated memory-only PostgreSQL', () =
     } as unknown as Prisma.TransactionClient;
     assert.equal(
       (await readParticipationSnapshot(tx, 'test-tournament', 'test-bracket', userId)).athleteGti,
-      30,
+      0,
     );
     await f.db.query(
       'UPDATE athlete_profiles SET biomechanical_score=95,current_gti=95,gti=95 WHERE id=$1',
@@ -439,7 +450,7 @@ describe('Wave 1: actual services against migrated memory-only PostgreSQL', () =
     const cursor = Buffer.from(
       JSON.stringify({
         id: next.data[0]!.athleteId,
-        score: 30,
+        score: 0,
         scope: 'leaderboard:global:CRICKET',
       }),
     ).toString('base64url');
@@ -490,14 +501,15 @@ describe('Wave 1: actual services against migrated memory-only PostgreSQL', () =
     );
   });
 
-  it('defaults baseline restoration to dry-run and preserves healthy/zero-loss/custom scores on apply', async () => {
-    const wiped = await f.seedAthlete(),
+  it('defaults the placeholder reset to dry-run and preserves healthy/zero-loss/custom scores on apply', async () => {
+    const placeholder = await f.seedAthlete(),
       healthy = await f.seedAthlete(),
       measured = await f.seedAthlete(),
       custom = await f.seedAthlete();
-    await f.db.query('UPDATE athlete_profiles SET current_gti=0,gti=0 WHERE id=$1', [
-      wiped.profileId,
-    ]);
+    await f.db.query(
+      'UPDATE athlete_profiles SET current_gti=30,gti=30,wearable_score=50,match_perf_score=50 WHERE id=$1',
+      [placeholder.profileId],
+    );
     await f.db.query(
       'UPDATE athlete_profiles SET current_gti=90,gti=90,wearable_score=0 WHERE id=$1',
       [measured.profileId],
@@ -527,8 +539,8 @@ describe('Wave 1: actual services against migrated memory-only PostgreSQL', () =
     });
     assert.equal(dry.updatedCount, 0);
     assert.equal(
-      dry.affected.find((r) => r.profileId === wiped.profileId)?.proposedScores.currentGti,
-      30,
+      dry.affected.find((r) => r.profileId === placeholder.profileId)?.proposedScores.currentGti,
+      0,
     );
     type Scores = {
       id: string;
@@ -542,9 +554,9 @@ describe('Wave 1: actual services against migrated memory-only PostgreSQL', () =
         'SELECT id,current_gti,gti,wearable_score,match_perf_score FROM athlete_profiles ORDER BY id',
       )
     ).rows;
-    assert.equal(Number(before.find((r) => r.id === wiped.profileId)!.current_gti), 0);
+    assert.equal(Number(before.find((r) => r.id === placeholder.profileId)!.current_gti), 30);
     const applied = await reconcileGtiRecords(txAdapter, { apply: true, baselineOnly: true });
-    assert.ok(applied.affected.find((r) => r.profileId === wiped.profileId)?.updated);
+    assert.ok(applied.affected.find((r) => r.profileId === placeholder.profileId)?.updated);
     const after = (
       await f.db.query<Scores>(
         'SELECT id,current_gti,gti,wearable_score,match_perf_score FROM athlete_profiles ORDER BY id',
@@ -555,12 +567,10 @@ describe('Wave 1: actual services against migrated memory-only PostgreSQL', () =
         after.find((r) => r.id === id),
         before.find((r) => r.id === id),
       );
-    const restored = after.find((r) => r.id === wiped.profileId)!;
+    const reset = after.find((r) => r.id === placeholder.profileId)!;
     assert.deepEqual(
-      [restored.current_gti, restored.gti, restored.wearable_score, restored.match_perf_score].map(
-        Number,
-      ),
-      [30, 30, 50, 50],
+      [reset.current_gti, reset.gti, reset.wearable_score, reset.match_perf_score].map(Number),
+      [0, 0, 0, 0],
     );
     await assert.rejects(
       reconcileGtiRecords({ query: txAdapter.query }, { apply: true }),
@@ -570,7 +580,7 @@ describe('Wave 1: actual services against migrated memory-only PostgreSQL', () =
 
   it('rolls back baseline writes if history creation fails inside the transaction', async () => {
     const { profileId } = await f.seedAthlete();
-    await f.db.query('UPDATE athlete_profiles SET gti=0,current_gti=0 WHERE id=$1', [profileId]);
+    await f.db.query('UPDATE athlete_profiles SET gti=30,current_gti=30 WHERE id=$1', [profileId]);
     const adapter: ReconcileSqlDb = {
       query: async <T = Record<string, unknown>>(sql: string, params: unknown[] = []) =>
         f.db.query<T>(sql, params),
@@ -595,8 +605,8 @@ describe('Wave 1: actual services against migrated memory-only PostgreSQL', () =
         [profileId],
       )
     ).rows[0]!;
-    assert.equal(Number(row.current_gti), 0);
-    assert.equal(row.gti, 0);
+    assert.equal(Number(row.current_gti), 30);
+    assert.equal(row.gti, 30);
   });
 });
 
