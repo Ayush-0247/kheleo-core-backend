@@ -20,6 +20,7 @@ import { runSerializableTransaction } from '../../common/database/serializable-t
 import { CursorPaginationQueryDto } from '../../common/dto/cursor-pagination-query.dto';
 import { PaginatedResponseDto } from '../../common/dto/paginated-response.dto';
 import { AuthenticatedJwtUser } from '../../common/guards/jwt-auth.guard';
+import { loadAthleteScorePolicies } from '../gti/biomechanical-policy';
 import { assertBracketInvariants, assertTournamentOwner } from '../tournaments/tournament-policy';
 import {
   assertCompleteVerifiedProfile,
@@ -29,6 +30,8 @@ import {
   participationProfileSelect,
   readParticipationSnapshot,
 } from '../tournaments/participation-policy';
+
+type RosterAthlete = Pick<ParticipationProfile, 'id' | 'userId'>;
 
 @Injectable()
 export class BracketsService {
@@ -50,20 +53,26 @@ export class BracketsService {
         bracketId,
         userId,
       );
-      const teamGti = dto.teamId
+      const team = dto.teamId
         ? await this.validateTeam(transaction, dto.teamId, userId, profile, bracket)
         : undefined;
-      const existing = dto.teamId
-        ? await transaction.registration.findFirst({ where: { bracketId, teamId: dto.teamId } })
-        : await transaction.registration.findUnique({
-            where: { bracketId_userId: { bracketId, userId } },
-          });
-      if (existing?.status === RegistrationStatus.CONFIRMED) {
+      const teamGti = team?.meanGti;
+      const own = await transaction.registration.findUnique({
+        where: { bracketId_userId: { bracketId, userId } },
+      });
+      const confirmed = dto.teamId
+        ? await transaction.registration.findFirst({
+            where: { bracketId, teamId: dto.teamId, status: RegistrationStatus.CONFIRMED },
+          })
+        : own?.status === RegistrationStatus.CONFIRMED && !own.teamId
+          ? own
+          : null;
+      if (confirmed) {
         return {
           createdOrUpdated: false,
           organizerId: bracket.tournament?.organizerId,
           response: this.mapToResponse(
-            existing,
+            confirmed,
             tournamentId,
             profile.id,
             bracket.tierName,
@@ -71,6 +80,18 @@ export class BracketsService {
           ),
         };
       }
+      await this.assertNotRegistered(
+        transaction,
+        bracketId,
+        userId,
+        team?.athletes ?? [{ id: profile.id, userId }],
+      );
+      // Reuse the caller's inactive row first: (bracketId, userId) is unique.
+      const existing =
+        own ??
+        (dto.teamId
+          ? await transaction.registration.findFirst({ where: { bracketId, teamId: dto.teamId } })
+          : null);
       const count = await transaction.registration.count({
         where: { bracketId, status: RegistrationStatus.CONFIRMED },
       });
@@ -125,7 +146,7 @@ export class BracketsService {
     userId: string,
     caller: ParticipationProfile,
     bracket: ParticipationBracket,
-  ): Promise<number> {
+  ): Promise<{ meanGti: number; athletes: RosterAthlete[] }> {
     const team = await transaction.team.findUnique({
       where: { id: teamId },
       select: {
@@ -165,8 +186,15 @@ export class BracketsService {
     });
     if (new Set(profiles.map((profile) => profile.userId)).size !== profiles.length)
       throw new BadRequestException('Team roster contains duplicate athletes');
+    const policies = await loadAthleteScorePolicies(
+      transaction,
+      profiles.map((profile) => profile.userId),
+    );
     const meanGti = profiles
-      .reduce((sum, profile) => sum.add(profile.currentGti), new Prisma.Decimal(0))
+      .reduce(
+        (sum, profile) => sum.add(policies.get(profile.userId)?.gti ?? profile.currentGti),
+        new Prisma.Decimal(0),
+      )
       .div(profiles.length)
       .toNumber();
     await assertScoreFitsBracket(transaction, bracket, meanGti, 'Team');
@@ -174,7 +202,39 @@ export class BracketsService {
       where: { id: team.id },
       data: { bracketId: bracket.id, averageGti: meanGti, compositeGti: meanGti },
     });
-    return meanGti;
+    return { meanGti, athletes: profiles.map(({ id, userId }) => ({ id, userId })) };
+  }
+
+  /** An athlete may hold one confirmed place per bracket, either solo or through a team. */
+  private async assertNotRegistered(
+    transaction: Prisma.TransactionClient,
+    bracketId: string,
+    callerId: string,
+    athletes: readonly RosterAthlete[],
+  ): Promise<void> {
+    const userIds = [...new Set([callerId, ...athletes.map((athlete) => athlete.userId)])];
+    const athleteIds = athletes.map((athlete) => athlete.id);
+    const conflict = await transaction.registration.findFirst({
+      where: {
+        bracketId,
+        status: RegistrationStatus.CONFIRMED,
+        OR: [
+          { userId: { in: userIds } },
+          {
+            team: {
+              members: {
+                some: { OR: [{ userId: { in: userIds } }, { athleteId: { in: athleteIds } }] },
+              },
+            },
+          },
+        ],
+      },
+      select: { id: true },
+    });
+    if (conflict)
+      throw new ConflictException(
+        'You or a member of this team already has a confirmed registration in this bracket',
+      );
   }
 
   async findByTournament(
