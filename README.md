@@ -155,13 +155,13 @@ Protected HTTP routes use:
 Authorization: Bearer <access-token>
 ```
 
-All mutation routes wired through the idempotency interceptor require a key of at least 16 characters:
+All mutation routes wired through the idempotency interceptor require a key of 16 to 128 visible ASCII characters without spaces:
 
 ```http
 Idempotency-Key: <unique-request-key>
 ```
 
-Successful responses are cached for 24 hours per authenticated user, HTTP method, full URL including query string, and key. Public requests fall back to the device-signature header, then the caller IP. Fingerprints sort JSON object keys recursively and preserve array order. Reusing a key in the same scope with a different body returns `409 Conflict`; a replay with the same body returns the cached response and `X-Cache-Lookup: IDEMPOTENT_HIT`. Concurrent duplicates receive `409 Conflict`; lock release atomically verifies the invocation's owner token.
+Successful responses are cached for 24 hours per authenticated user, HTTP method, full URL including query string, and key. Public requests fall back to the device-signature header, then the caller IP (the BFF-signed client IP when present). Fingerprints sort JSON object keys recursively and preserve array order. Reusing a key in the same scope with a different body returns `409 Conflict`; a replay with the same body returns the cached response and `X-Cache-Lookup: IDEMPOTENT_HIT`. Concurrent duplicates receive `409 Conflict`; lock release atomically verifies the invocation's owner token. If Redis cannot store a completed response, it is kept in `idempotency_records` for 24 hours instead. If that also fails, the lock stays until it expires (5 minutes), so an immediate retry gets `409 Conflict` instead of running the mutation again.
 
 Login and refresh still require idempotency keys and acquire request locks, but always execute credential/account checks rather than replaying cached token responses. Outreach checks scout visibility before cache lookup, including repeated requests after an athlete opts out.
 

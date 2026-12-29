@@ -172,6 +172,7 @@ export async function createSecurityFixture() {
     'verifiedMatchResult',
     'securityAuditLog',
     'refreshToken',
+    'idempotencyRecord',
   ] as const;
   type Table = (typeof names)[number];
   const tables = Object.fromEntries(names.map((name) => [name, new Map<string, Row>()])) as Record<
