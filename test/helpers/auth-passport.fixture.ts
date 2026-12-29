@@ -174,6 +174,7 @@ export function createAuthFixture(options: FixtureOptions = {}) {
       : null;
   const prisma = {
     $queryRaw: async () => [],
+    idempotencyRecord: { findUnique: async () => null },
     user: {
       findUnique: async ({
         where,

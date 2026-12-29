@@ -472,7 +472,7 @@ describe('Audit hardening regressions', () => {
       const lockEntry = [...redis.values.entries()].find(([name]) => name.startsWith('lock:'));
       assert.ok(lockEntry);
       const [lockKey, ownerToken] = lockEntry;
-      assert.match(ownerToken, /^[0-9a-f-]{36}$/);
+      assert.match(ownerToken, /^[0-9a-f-]{36}:[0-9a-f]{64}$/);
       redis.values.set(lockKey, 'successor-owner-token');
       if (fails) {
         await assert.rejects(firstValueFrom(request), failure);
