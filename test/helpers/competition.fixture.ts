@@ -122,6 +122,8 @@ function matches(row: unknown, where: unknown): boolean {
       return (
         Array.isArray(actual) && !actual.some((item: unknown) => matches(item, condition.none))
       );
+    if ('some' in condition)
+      return Array.isArray(actual) && actual.some((item: unknown) => matches(item, condition.some));
     if ('is' in condition) return matches(actual, condition.is);
     if (
       Object.keys(condition).some((operator) =>
@@ -319,7 +321,12 @@ export function createCompetitionFixture() {
         },
         data,
       ),
-    (row) => row,
+    (row) => ({
+      ...row,
+      team: row.teamId
+        ? { members: [...state.members.values()].filter((m) => m.teamId === row.teamId) }
+        : null,
+    }),
   );
   const teams = repository(
     'team',
