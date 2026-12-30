@@ -298,7 +298,11 @@ export class BracketsService {
         const created = await transaction.bracket.create({
           data: {
             tournamentId,
-            config: competitionConfig(dto.config, tournament.teamSize, Number(tournament.prizePool)),
+            config: competitionConfig(
+              dto.config,
+              tournament.teamSize,
+              Number(tournament.prizePool),
+            ),
             name: dto.name,
             tierName: dto.tierName,
             ...bounds,
