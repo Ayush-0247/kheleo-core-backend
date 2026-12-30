@@ -47,7 +47,7 @@ const queuedCandidateSelect = {
   secondaryRole: true,
   joinedAt: true,
   user: {
-    select: { email: true, phone: true, athleteProfile: { select: participationProfileSelect } },
+    select: { name: true, athleteProfile: { select: participationProfileSelect } },
   },
 } satisfies Prisma.FreeAgentRegistrationSelect;
 type QueuedCandidate = Prisma.FreeAgentRegistrationGetPayload<{
@@ -56,6 +56,9 @@ type QueuedCandidate = Prisma.FreeAgentRegistrationGetPayload<{
 type EligibleCandidate = QueuedCandidate & {
   readonly user: QueuedCandidate['user'] & { readonly athleteProfile: ParticipationProfile };
 };
+/** Teammates see this label, so it must never fall back to an email or phone number. */
+const rosterMemberName = (name?: string | null): string => name?.trim() || 'Athlete';
+
 interface CreatedRoster {
   readonly teamId: string;
   readonly teamName: string;
@@ -268,8 +271,7 @@ export class MatchmakingService {
                 assignedRole: true,
                 user: {
                   select: {
-                    email: true,
-                    phone: true,
+                    name: true,
                     athleteProfile: { select: { currentGti: true } },
                   },
                 },
@@ -305,13 +307,12 @@ export class MatchmakingService {
         const memberGti = m.user?.athleteProfile?.currentGti
           ? Number(m.user.athleteProfile.currentGti)
           : 50.0;
-        const memberName = m.user?.email ?? m.user?.phone ?? 'Athlete';
         if (m.userId === userId) {
           assignedRole = m.assignedRole;
         }
         return {
           user_id: m.userId ?? m.athleteId ?? '',
-          name: memberName,
+          name: rosterMemberName(m.user?.name),
           assigned_role: m.assignedRole,
           gti: memberGti,
         };
@@ -481,7 +482,7 @@ export class MatchmakingService {
         throw new RosterClaimConflictError('Free agent claim was lost before roster completion.');
       roster.push({
         user_id: candidate.userId,
-        name: candidate.user.email ?? candidate.user.phone ?? 'Athlete',
+        name: rosterMemberName(candidate.user.name),
         assigned_role: slotName,
         gti: Number(candidate.user.athleteProfile.currentGti),
       });
