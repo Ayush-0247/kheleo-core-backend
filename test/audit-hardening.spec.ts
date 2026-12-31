@@ -2029,7 +2029,7 @@ describe('Phase 4 authenticated sockets and administrative controls', () => {
     }
   });
 
-  it('uses Socket.IO room unions so ROSTER_FORMED reaches an overlapping user/bracket subscriber once', async () => {
+  it('delivers ROSTER_FORMED once to a matched member and never to other bracket subscribers', async () => {
     const f = await createSecurityFixture();
     const sockets = await createSocketFixture(f);
     try {
@@ -2037,9 +2037,17 @@ describe('Phase 4 authenticated sockets and administrative controls', () => {
       await sockets.connect(client);
       const server = sockets.serverSocket(client, '/ws/matchmaking');
       await server.join('bracket:fixture');
+      const bystander = sockets.client('/ws/matchmaking', f.token(SCOUT_ID));
+      await sockets.connect(bystander);
+      const bystanderServer = sockets.serverSocket(bystander, '/ws/matchmaking');
+      await bystanderServer.join('bracket:fixture');
       let events = 0;
       client.on('ROSTER_FORMED', () => {
         events++;
+      });
+      let bystanderEvents = 0;
+      bystander.on('ROSTER_FORMED', () => {
+        bystanderEvents++;
       });
       const received = deadline(
         new Promise<unknown>((resolve) => client.once('ROSTER_FORMED', resolve)),
@@ -2054,9 +2062,14 @@ describe('Phase 4 authenticated sockets and administrative controls', () => {
       const barrier = deadline(
         new Promise<void>((resolve) => client.once('barrier', () => resolve())),
       );
+      const bystanderBarrier = deadline(
+        new Promise<void>((resolve) => bystander.once('barrier', () => resolve())),
+      );
       server.emit('barrier');
-      await barrier;
+      bystanderServer.emit('barrier');
+      await Promise.all([barrier, bystanderBarrier]);
       assert.strictEqual(events, 1);
+      assert.strictEqual(bystanderEvents, 0);
     } finally {
       await sockets.close();
     }

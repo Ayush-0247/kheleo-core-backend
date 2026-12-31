@@ -359,8 +359,8 @@ describe('Phase 2 Task 8: Async scrypt, Distributed Rate Limit, WS Bridge & Work
         (m) =>
           m.ns === '/ws/matchmaking' &&
           m.event === 'ROSTER_FORMED' &&
-          m.rooms.includes('bracket:br-1') &&
-          m.rooms.includes('user:ath-1'),
+          m.rooms.length === 1 &&
+          m.rooms[0] === 'user:ath-1',
       ),
     );
     assert.ok(disconnected.includes('/ws/events:user:ath-1'));

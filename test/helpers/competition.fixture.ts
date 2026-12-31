@@ -217,6 +217,7 @@ export function createCompetitionFixture() {
     reads: [] as ReadEntry[],
     writes: [] as Array<{ readonly model: string; readonly args: RepositoryArgs }>,
     events: [] as RosterFormedEventData[],
+    names: new Map<string, string>(),
     enqueued: 0,
     depth: 0,
     transactions: 0,
@@ -405,8 +406,9 @@ export function createCompetitionFixture() {
       return {
         ...row,
         user: {
+          name: state.names.get(row.userId) ?? null,
           email: `${row.userId}@fixture.test`,
-          phone: null,
+          phone: '+919876543210',
           isActive: profile?.user.isActive ?? false,
           identityRecord: profile?.user.identityRecord ?? null,
           athleteProfile: profile ?? null,
