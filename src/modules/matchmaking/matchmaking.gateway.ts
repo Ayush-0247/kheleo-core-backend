@@ -33,10 +33,8 @@ export interface RosterFormedEventData {
   readonly roster: readonly RosterMemberPayload[];
 }
 
-@WebSocketGateway({
-  namespace: '/ws/matchmaking',
-  cors: { origin: '*' },
-})
+// Allowed origins come from CORS_ORIGINS, applied to every namespace by RedisIoAdapter.
+@WebSocketGateway({ namespace: '/ws/matchmaking' })
 @UseGuards(WsAuthGuard)
 export class MatchmakingGateway implements OnGatewayInit, OnGatewayConnection {
   @WebSocketServer()
@@ -90,7 +88,8 @@ export class MatchmakingGateway implements OnGatewayInit, OnGatewayConnection {
   }
 
   /**
-   * Broadcasts the ROSTER_FORMED event targeting all matched members and the bracket room.
+   * Broadcasts the ROSTER_FORMED event to the matched members only. The payload names
+   * athletes, so it must not reach the shared bracket room.
    */
   async emitRosterFormed(data: RosterFormedEventData, eventId?: string): Promise<boolean> {
     const payload = {
@@ -99,15 +98,11 @@ export class MatchmakingGateway implements OnGatewayInit, OnGatewayConnection {
       data,
     };
 
-    const rooms = [
-      `bracket:${data.bracket_id}`,
-      ...data.roster.map((member) => `user:${member.user_id}`),
-    ];
+    const rooms = data.roster.map((member) => `user:${member.user_id}`);
+    // Socket.IO treats an empty room list as "everyone", so never emit without a target.
+    if (!rooms.length) throw new Error('Roster event has no members to notify');
     if (this.server) {
-      this.server
-        .to(`bracket:${data.bracket_id}`)
-        .to(data.roster.map((member) => `user:${member.user_id}`))
-        .emit('ROSTER_FORMED', payload);
+      this.server.to(rooms).emit('ROSTER_FORMED', payload);
     } else if (this.wsBridge) {
       return this.wsBridge.publishEmit('/ws/matchmaking', rooms, 'ROSTER_FORMED', payload);
     } else throw new Error('Roster WebSocket delivery is unavailable');
